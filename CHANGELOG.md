@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## Plugin `tickr` 0.4.4 — 2026-11-30
 
 - Fix: `409 entry_locked` on one entry no longer discards the updates of an entry whose
   creation was sent but never answered (a lost response, a crash): Tickr may hold it. It is
