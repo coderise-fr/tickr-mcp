@@ -8,7 +8,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentApi } from "../../hook-src/flusher/api.js";
-import { readPendingRename, readRenameSupport, writeRenameSupport } from "../../hook-src/flusher/rename.js";
+import { readPendingRename, readRenameSupport, REFUSED_RENAME_PREFIX, resolveAppliedProbe, writeRenameSupport } from "../../hook-src/flusher/rename.js";
 import { STOPPED_LOCKED } from "../../hook-src/flusher/sender.js";
 import { PIPELINE, STAGE_NAMES } from "../../hook-src/flusher/stages.js";
 import type { NormalizedMapping } from "../../hook-src/mapping.js";
@@ -362,6 +362,81 @@ describe("a Tickr that applies the change", () => {
     const segments = h.store.segmentsForSession("s-1");
     expect(segments).toHaveLength(2);
     expect(mappingOf(h, segments[1]!.mappingVersionId)).toEqual(B);
+  });
+
+  it("a refused rename A→B, then B accepted as the creation of a segment that took it before its first revision: the refusal no longer applies", async () => {
+    const { h, ev, pass } = setup();
+    let refuse = true;
+    const B: NormalizedMapping = { ...MAPPING, taskId: TASK_2, description: "Task B" };
+    const C: NormalizedMapping = { ...MAPPING, taskId: TASK, description: "Task C" };
+    const { server } = await fakeTickr(h, {
+      applies: true,
+      intercept: (req) =>
+        refuse && req.method === "PUT" && req.body.includes(TASK_2)
+          ? problem(422, "validation", "Validation failed", { errors: [{ field: "taskId", code: "invalid", message: "refused" }] })
+          : null,
+    });
+    ev("UserPromptSubmit", 0);
+    await pass(1);
+    ev("PostToolUse", 60, B);
+    await pass(61); // A→B refused: the segment keeps A
+    expect(h.store.listNotices().map((n) => n.kind)).toEqual(["rename_refused:invalid"]);
+
+    refuse = false; // B becomes valid (the task was fixed on Tickr)
+    // An idle gap opens a segment with C, and B changes it before anything of it is committed:
+    // no pending rename, the creation itself carries B.
+    ev("PostToolUse", 3800, C);
+    ev("PostToolUse", 3830, B);
+    await pass(3831);
+    const [, second] = h.store.segmentsForSession("s-1");
+    expect(mappingOf(h, second!.mappingVersionId)).toEqual(B);
+    expect(readPendingRename(h.store, second!.id)).toBeNull();
+    const creation = puts(server.requests).find((p) => p.id === second!.id)!;
+    expect(creation.body).toMatchObject({ taskId: TASK_2, description: "Task B" });
+    expect(second!.createdOnServer).toBe(true);
+
+    // Another idle gap, the same context: the new segment opens with B, not with the stale A.
+    ev("PostToolUse", 7600, B);
+    await pass(7601);
+    const segments = h.store.segmentsForSession("s-1");
+    expect(segments).toHaveLength(3);
+    expect(mappingOf(h, segments[2]!.mappingVersionId)).toEqual(B);
+  });
+
+  it("a refusal A→B stays while the accepted revision does not carry B, even on a segment that took B since", async () => {
+    const { h, ev, pass } = setup();
+    await fakeTickr(h, {
+      applies: true,
+      intercept: (req) =>
+        req.method === "PUT" && req.body.includes(TASK_2)
+          ? problem(422, "validation", "Validation failed", { errors: [{ field: "taskId", code: "invalid", message: "refused" }] })
+          : null,
+    });
+    const B: NormalizedMapping = { ...MAPPING, taskId: TASK_2, description: "Task B" };
+    ev("UserPromptSubmit", 0);
+    await pass(1);
+    ev("PostToolUse", 60, B);
+    await pass(61); // A→B refused: the segment keeps A
+    const key = `${REFUSED_RENAME_PREFIX}s-1`;
+    const refused = JSON.parse(h.store.getMeta(key)!) as { from: number; to: number };
+    const [seg] = h.store.segmentsForSession("s-1");
+    expect(seg!.mappingVersionId).toBe(refused.from);
+
+    const body = (m: NormalizedMapping) => ({ projectId: m.projectId, taskId: m.taskId, tagIds: [...m.tagIds], description: m.description });
+    const shown = (m: NormalizedMapping) => ({ description: m.description, taskId: m.taskId, tagIds: [...m.tagIds] });
+    const answer = (m: NormalizedMapping) => ({ segmentId: seg!.id, revision: seg!.lastRevision, sent: body(m), entry: shown(m), existed: true });
+    h.ctx.guarded(() => {
+      // The segment took B since the revision went out: the answer still shows A accepted, not B.
+      h.store.upsertSegment({ ...seg!, mappingVersionId: refused.to });
+      expect(resolveAppliedProbe(h.store, answer(MAPPING), () => "unused", h.ctx.now())).toBe(false);
+      expect(h.store.getMeta(key)).not.toBeNull();
+      // An answer that does not show what was sent proves nothing either.
+      expect(resolveAppliedProbe(h.store, { ...answer(B), entry: shown(MAPPING) }, () => "unused", h.ctx.now())).toBe(false);
+      expect(h.store.getMeta(key)).not.toBeNull();
+      // B sent and shown by Tickr: accepted, the refusal is stale.
+      expect(resolveAppliedProbe(h.store, answer(B), () => "unused", h.ctx.now())).toBe(false);
+      expect(h.store.getMeta(key)).toBeNull();
+    });
   });
 
   it("a change of project is never sent on the segment: split, the old one final with its project and end, a new segment for the new project", async () => {

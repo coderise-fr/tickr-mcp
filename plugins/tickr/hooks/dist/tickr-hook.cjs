@@ -3023,7 +3023,10 @@ function isProbe(pending, revision) {
 function resolveAppliedProbe(store, answer, newId, now) {
   const { segmentId, revision, sent, entry, existed } = answer;
   const pending = readPendingRename(store, segmentId);
-  if (pending === null || !isProbe(pending, revision)) return false;
+  if (pending === null || !isProbe(pending, revision)) {
+    if (entry !== void 0 && holdsSent(entry, sent) && tagVerdict(entry, sent, null) === "same") forgetRefusal(store, segmentId, sent);
+    return false;
+  }
   const previous = mappingOf(store, pending.fromMappingVersionId);
   const previousTags = previous === null ? null : wireMapping(store, segmentId, previous).tagIds;
   const tags = entry !== void 0 && holdsSent(entry, sent) ? tagVerdict(entry, sent, previousTags) : "ignored";
@@ -3038,11 +3041,19 @@ function resolveAppliedProbe(store, answer, newId, now) {
   repairRename(store, segmentId, pending, newId(), now);
   return true;
 }
-function forgetRefusal(store, segmentId) {
+function forgetRefusal(store, segmentId, sent) {
   const seg = store.getSegment(segmentId);
   if (seg === null) return;
   const refused = readJson(store, REFUSED_RENAME_PREFIX + seg.sessionId);
-  if (refused?.to === seg.mappingVersionId) store.deleteMeta(REFUSED_RENAME_PREFIX + seg.sessionId);
+  if (refused?.to !== seg.mappingVersionId) return;
+  if (sent !== void 0 && !carriesMapping(store, seg, sent)) return;
+  store.deleteMeta(REFUSED_RENAME_PREFIX + seg.sessionId);
+}
+function carriesMapping(store, seg, sent) {
+  const stored = mappingOf(store, seg.mappingVersionId);
+  if (stored === null) return false;
+  const mapping = wireMapping(store, seg.id, stored);
+  return sent.projectId === mapping.projectId && (sent.taskId ?? null) === mapping.taskId && sent.description === mapping.description && Array.isArray(sent.tagIds) && canonicalJson(sent.tagIds) === canonicalJson(mapping.tagIds);
 }
 function adoptTags(store, segmentId, held) {
   const seg = store.getSegment(segmentId);
