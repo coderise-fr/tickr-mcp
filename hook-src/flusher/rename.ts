@@ -261,12 +261,19 @@ export interface AppliedAnswer {
 export function resolveAppliedProbe(store: Store, answer: AppliedAnswer, newId: () => string, now: Date): boolean {
   const { segmentId, revision, sent, entry, existed } = answer;
   const pending = readPendingRename(store, segmentId);
-  if (pending === null || !isProbe(pending, revision)) return false;
+  if (pending === null || !isProbe(pending, revision)) {
+    // No probe, and still an acceptance: a segment that took a mapping before its first revision
+    // has no pending rename, its creation carries the mapping. The answer must show all that was
+    // sent, and what was sent must be the segment's mapping (it may have changed since).
+    if (entry !== undefined && holdsSent(entry, sent) && tagVerdict(entry, sent, null) === "same") forgetRefusal(store, segmentId, sent);
+    return false;
+  }
   const previous = mappingOf(store, pending.fromMappingVersionId);
   const previousTags = previous === null ? null : wireMapping(store, segmentId, previous).tagIds;
   const tags = entry !== undefined && holdsSent(entry, sent) ? tagVerdict(entry, sent, previousTags) : "ignored";
   if (entry !== undefined && tags !== "ignored") {
     clearPendingRename(store, segmentId);
+    forgetRefusal(store, segmentId);
     if (existed) writeRenameSupport(store, "supported", now);
     if (tags === "adopt") adoptTags(store, segmentId, entry.tagIds!);
     return true;
@@ -275,6 +282,35 @@ export function resolveAppliedProbe(store: Store, answer: AppliedAnswer, newId: 
   if (entry !== undefined && existed) writeRenameSupport(store, "unsupported", now);
   repairRename(store, segmentId, pending, newId(), now);
   return true;
+}
+
+/**
+ * Tickr accepted the mapping of the segment: a refusal of the session that targeted this very
+ * mapping (from another one) is stale, so it no longer keeps the segment, nor the next one it
+ * opens, on the mapping Tickr once accepted instead (keepsMapping, openingMapping). `sent`: the
+ * accepted body when it was not a probe, which must carry the segment's mapping (a probe does).
+ */
+function forgetRefusal(store: Store, segmentId: string, sent?: Partial<SegmentBody>): void {
+  const seg = store.getSegment(segmentId);
+  if (seg === null) return;
+  const refused = readJson<RefusedRename>(store, REFUSED_RENAME_PREFIX + seg.sessionId);
+  if (refused?.to !== seg.mappingVersionId) return;
+  if (sent !== undefined && !carriesMapping(store, seg, sent)) return;
+  store.deleteMeta(REFUSED_RENAME_PREFIX + seg.sessionId);
+}
+
+/** The body carries the segment's mapping as its revisions do now (wireMapping). */
+function carriesMapping(store: Store, seg: SegmentRow, sent: Partial<SegmentBody>): boolean {
+  const stored = mappingOf(store, seg.mappingVersionId);
+  if (stored === null) return false;
+  const mapping = wireMapping(store, seg.id, stored);
+  return (
+    sent.projectId === mapping.projectId &&
+    (sent.taskId ?? null) === mapping.taskId &&
+    sent.description === mapping.description &&
+    Array.isArray(sent.tagIds) &&
+    canonicalJson(sent.tagIds) === canonicalJson(mapping.tagIds)
+  );
 }
 
 /** The segment's next revisions carry the tags Tickr holds, while its mapping names the same tags. */
