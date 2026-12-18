@@ -357,7 +357,7 @@ function agentHeaderValue(info) {
 }
 
 // hook-src/version.ts
-var PLUGIN_VERSION = "0.4.4";
+var PLUGIN_VERSION = "0.4.5";
 
 // hook-src/flusher/api.ts
 var REQUEST_TIMEOUT_MS = 3e3;
@@ -1473,10 +1473,10 @@ var Store = class {
    * segments (then their ledger rows and totals, unless their recipient has a pending revision,
    * their delegated entries without a pending revision, transcript offsets, subagents and Agent
    * launches), usage snapshots of targets gone, unused mapping versions, pending renames of
-   * segments gone, terminal items and shown notices.
+   * segments gone, terminal items and shown notices (these two older than historyCutoffIso).
    * Returns the rows deleted.
    */
-  deleteRetired(cutoffIso) {
+  deleteRetired(cutoffIso, historyCutoffIso = cutoffIso) {
     let n = 0;
     n += this.run(
       `DELETE FROM segments WHERE final = 1 AND stopped_at < ?
@@ -1548,8 +1548,8 @@ var Store = class {
       `DELETE FROM meta WHERE substr(key, 1, 16) = 'session_refused:'
          AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = substr(meta.key, 17))`
     );
-    n += this.run("DELETE FROM terminal WHERE at < ?", cutoffIso);
-    n += this.run("DELETE FROM notices WHERE shown_at IS NOT NULL AND created_at < ?", cutoffIso);
+    n += this.run("DELETE FROM terminal WHERE at < ?", historyCutoffIso);
+    n += this.run("DELETE FROM notices WHERE shown_at IS NOT NULL AND created_at < ?", historyCutoffIso);
     return n;
   }
   /** Free pages of the database file (space a VACUUM would give back). */
@@ -1796,7 +1796,7 @@ function findMapping(cwd) {
 // hook-src/notices.ts
 var RENAME_REFUSED = "rename_refused";
 var MESSAGES = {
-  intake_paused: "Tickr: time tracking is paused because the local queue reached its size limit. Run /tickr:status for details.",
+  intake_paused: "Tickr: time tracking is paused because the local queue or database reached its size limit. Run /tickr:status for details.",
   unauthorized: "Tickr: the API key was refused. Check the Tickr plugin option api_key; sending is paused until then.",
   forbidden_role: "Tickr: this API key cannot record time (read-only role). Sending is paused.",
   segments_disabled: "Tickr: this Tickr instance does not accept agent sessions yet. Sending is paused and retried later.",
@@ -3608,7 +3608,10 @@ function journalInStore(dbPath, ev, now) {
       const paused = store.getMeta(INTAKE_PAUSED_KEY) !== null;
       const prompts = ev.type === "UserPromptSubmit" ? store.countSessionEvents(ev.sessionId, "UserPromptSubmit") : 0;
       if (!paused) store.journal(ev);
-      return { paused, messages: takeNoticeMessages(store, now), ownerFresh: isOwnerFresh(store.readOwner(), now), prompts };
+      const messages = takeNoticeMessages(store, now);
+      const reminder = noticeMessage("intake_paused");
+      if (paused && ev.type === "SessionStart" && !messages.includes(reminder)) messages.push(reminder);
+      return { paused, messages, ownerFresh: isOwnerFresh(store.readOwner(), now), prompts };
     });
   } catch {
     return null;
@@ -3670,7 +3673,8 @@ function mappingVersion(m) {
 // hook-src/flusher/bounds.ts
 var MAX_PENDING_ROWS = 500;
 var MAX_INSTANCE_BYTES = 50 * 1024 * 1024;
-var RETENTION_MS = 90 * 24 * 60 * 6e4;
+var RETENTION_MS = 3 * 24 * 60 * 6e4;
+var HISTORY_RETENTION_MS = 30 * 24 * 60 * 6e4;
 var RETENTION_INTERVAL_MS = 24 * 60 * 6e4;
 var RETENTION_KEY = "retention_at";
 function fileSize(path) {
@@ -3716,14 +3720,16 @@ function boundsStage(opts = {}) {
     ctx.guarded(() => store.pruneSupersededOutbox());
     const now = ctx.now();
     const last = Date.parse(store.getMeta(RETENTION_KEY) ?? "");
-    if (!Number.isFinite(last) || now.getTime() - last >= RETENTION_INTERVAL_MS || last > now.getTime()) {
+    const daily = !Number.isFinite(last) || now.getTime() - last >= RETENTION_INTERVAL_MS || last > now.getTime();
+    if (daily || instanceBytes(ctx.instanceDir) >= maxBytes) {
       const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
+      const history = new Date(now.getTime() - HISTORY_RETENTION_MS).toISOString();
       const deleted = ctx.guarded(() => {
         store.setMeta(RETENTION_KEY, now.toISOString());
-        return store.deleteRetired(cutoff);
+        return store.deleteRetired(cutoff, history);
       });
       if (deleted > 0) vacuum(store);
-      pruneContexts(ctx.config.dataDir, now, RETENTION_MS);
+      pruneContexts(ctx.config.dataDir, now, HISTORY_RETENTION_MS);
     }
     const over = () => store.pendingOutboxCount() >= maxRows || instanceBytes(ctx.instanceDir) >= maxBytes;
     if (over() && store.freePages() > 0) vacuum(store);
@@ -4338,7 +4344,7 @@ function describeStore(store, view) {
   const pause2 = readPause(store);
   if (pause2 !== null) view.state = `paused: ${PAUSE_TEXT[pause2.reason] ?? pause2.reason} (since ${pause2.since.slice(0, 10)})`;
   else if (ws === null) view.state = "active, waiting for the first contact with Tickr";
-  if (store.getMeta(INTAKE_PAUSED_KEY) !== null) view.lines.push("  intake paused: the local queue reached its size limit");
+  if (store.getMeta(INTAKE_PAUSED_KEY) !== null) view.lines.push("  intake paused: the local queue or database reached its size limit");
   view.lines.push(`  pending revisions: ${store.pendingOutboxCount()}`);
   const terminal = store.listTerminal();
   if (terminal.length === 0) {

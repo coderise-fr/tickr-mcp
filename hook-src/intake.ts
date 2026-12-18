@@ -14,7 +14,7 @@ import { instanceDir, instanceId, writeInstanceInfo } from "./identity.js";
 import { ulid } from "./ids.js";
 import type { HookInput, HookOutput } from "./io.js";
 import { canonicalJson, DEFAULT_DESCRIPTION, findMapping, type NormalizedMapping } from "./mapping.js";
-import { collectionInterruptedMessage, takeNoticeMessages } from "./notices.js";
+import { collectionInterruptedMessage, noticeMessage, takeNoticeMessages } from "./notices.js";
 import { DB_FILE, type JournalEvent, openStore } from "./store/db.js";
 import { SCHEMA_VERSION } from "./store/schema.js";
 
@@ -179,7 +179,11 @@ function journalInStore(dbPath: string, ev: JournalEvent, now: Date): Journalled
       const paused = store.getMeta(INTAKE_PAUSED_KEY) !== null;
       const prompts = ev.type === "UserPromptSubmit" ? store.countSessionEvents(ev.sessionId, "UserPromptSubmit") : 0;
       if (!paused) store.journal(ev);
-      return { paused, messages: takeNoticeMessages(store, now), ownerFresh: isOwnerFresh(store.readOwner(), now), prompts };
+      const messages = takeNoticeMessages(store, now);
+      // The one-time notice is shown to a single session: every later one is told while the pause lasts.
+      const reminder = noticeMessage("intake_paused");
+      if (paused && ev.type === "SessionStart" && !messages.includes(reminder)) messages.push(reminder);
+      return { paused, messages, ownerFresh: isOwnerFresh(store.readOwner(), now), prompts };
     });
   } catch {
     return null;

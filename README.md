@@ -201,7 +201,7 @@ refuses the new task or description, the session keeps the previous ones and a m
 says so; a change of project always starts a new entry. Set them early, once the work is clear, and avoid changing them
 for small shifts. The
 choice is kept on your machine, in one small file per session in the plugin data
-directory (removed after 90 days); different sessions in the same repository keep
+directory (removed after 30 days); different sessions in the same repository keep
 their own choice.
 
 **Manual or automatic.** In manual mode (the default) Claude asks you in the chat
@@ -274,7 +274,7 @@ The messages the plugin can show:
 | `.tickr.json names another workspace` | Run `/tickr:link` with a key of that workspace, or link again |
 | `not a member of the project named in .tickr.json` | Run `/tickr:link` and pick a project you belong to |
 | `no longer linked on this machine` | Run `/tickr:link` in that repository to track it again |
-| `local queue reached its size limit` | Tickr was unreachable for a long time; it resumes once the queue is sent |
+| `local queue or database reached its size limit` | Tickr was unreachable for a long time: it resumes once the queue is sent. Data already sent is deleted after 3 days, at once when the local database reaches 50 MB |
 | `collection interrupted` | Some events could not be written locally (disk full or unwritable); check `/tickr:status` |
 
 If `node` on your PATH is older than 22.13, the plugin's MCP tools still work

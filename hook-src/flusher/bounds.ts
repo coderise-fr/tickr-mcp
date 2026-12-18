@@ -7,9 +7,10 @@
 //   MAX_INSTANCE_BYTES for the database, its rollback journal and fallback/. Reaching one sets
 //   meta intake_paused (hooks then journal nothing) and queues one notice; nothing pending is
 //   deleted. Intake resumes once both are below their bound again.
-// - Retention: acknowledged data older than 90 days is deleted, at most once a day, then the
-//   database is vacuumed. Session context files (context.ts) not written for 90 days, those of
-//   sessions long ended, are removed at the same time.
+// - Retention: acknowledged data older than RETENTION_MS (3 days: the flusher reads a quiet
+//   session again for 48 h at most) is deleted, then the database is vacuumed; at most once a day,
+//   and at once while the size bound is reached. Terminal items, shown notices and session context
+//   files (context.ts), which cannot be rebuilt, are kept HISTORY_RETENTION_MS (30 days).
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pruneContexts } from "../context.js";
@@ -21,7 +22,8 @@ import type { StageRun } from "./stages.js";
 
 export const MAX_PENDING_ROWS = 500;
 export const MAX_INSTANCE_BYTES = 50 * 1024 * 1024;
-export const RETENTION_MS = 90 * 24 * 60 * 60_000;
+export const RETENTION_MS = 3 * 24 * 60 * 60_000;
+export const HISTORY_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const RETENTION_INTERVAL_MS = 24 * 60 * 60_000;
 /** meta: when retention last ran. */
 export const RETENTION_KEY = "retention_at";
@@ -82,14 +84,16 @@ export function boundsStage(opts: BoundsOptions = {}): StageRun {
 
     const now = ctx.now();
     const last = Date.parse(store.getMeta(RETENTION_KEY) ?? "");
-    if (!Number.isFinite(last) || now.getTime() - last >= RETENTION_INTERVAL_MS || last > now.getTime()) {
+    const daily = !Number.isFinite(last) || now.getTime() - last >= RETENTION_INTERVAL_MS || last > now.getTime();
+    if (daily || instanceBytes(ctx.instanceDir) >= maxBytes) {
       const cutoff = new Date(now.getTime() - RETENTION_MS).toISOString();
+      const history = new Date(now.getTime() - HISTORY_RETENTION_MS).toISOString();
       const deleted = ctx.guarded(() => {
         store.setMeta(RETENTION_KEY, now.toISOString());
-        return store.deleteRetired(cutoff);
+        return store.deleteRetired(cutoff, history);
       });
       if (deleted > 0) vacuum(store);
-      pruneContexts(ctx.config.dataDir, now, RETENTION_MS);
+      pruneContexts(ctx.config.dataDir, now, HISTORY_RETENTION_MS);
     }
 
     const over = () => store.pendingOutboxCount() >= maxRows || instanceBytes(ctx.instanceDir) >= maxBytes;
