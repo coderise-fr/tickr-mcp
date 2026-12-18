@@ -20,7 +20,7 @@ export const RENAME_REFUSED = "rename_refused";
 
 const MESSAGES: Record<Exclude<NoticeKind, `${typeof RENAME_REFUSED}:${string}`>, string> = {
   intake_paused:
-    "Tickr: time tracking is paused because the local queue reached its size limit. Run /tickr:status for details.",
+    "Tickr: time tracking is paused because the local queue or database reached its size limit. Run /tickr:status for details.",
   unauthorized: "Tickr: the API key was refused. Check the Tickr plugin option api_key; sending is paused until then.",
   forbidden_role: "Tickr: this API key cannot record time (read-only role). Sending is paused.",
   segments_disabled: "Tickr: this Tickr instance does not accept agent sessions yet. Sending is paused and retried later.",

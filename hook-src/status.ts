@@ -85,7 +85,7 @@ function describeStore(store: Store, view: InstanceView): void {
   const pause = readPause(store);
   if (pause !== null) view.state = `paused: ${PAUSE_TEXT[pause.reason] ?? pause.reason} (since ${pause.since.slice(0, 10)})`;
   else if (ws === null) view.state = "active, waiting for the first contact with Tickr";
-  if (store.getMeta(INTAKE_PAUSED_KEY) !== null) view.lines.push("  intake paused: the local queue reached its size limit");
+  if (store.getMeta(INTAKE_PAUSED_KEY) !== null) view.lines.push("  intake paused: the local queue or database reached its size limit");
   view.lines.push(`  pending revisions: ${store.pendingOutboxCount()}`);
   const terminal = store.listTerminal();
   if (terminal.length === 0) {

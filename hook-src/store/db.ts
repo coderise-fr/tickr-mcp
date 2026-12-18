@@ -818,10 +818,10 @@ export class Store {
    * segments (then their ledger rows and totals, unless their recipient has a pending revision,
    * their delegated entries without a pending revision, transcript offsets, subagents and Agent
    * launches), usage snapshots of targets gone, unused mapping versions, pending renames of
-   * segments gone, terminal items and shown notices.
+   * segments gone, terminal items and shown notices (these two older than historyCutoffIso).
    * Returns the rows deleted.
    */
-  deleteRetired(cutoffIso: string): number {
+  deleteRetired(cutoffIso: string, historyCutoffIso: string = cutoffIso): number {
     let n = 0;
     n += this.run(
       `DELETE FROM segments WHERE final = 1 AND stopped_at < ?
@@ -899,8 +899,8 @@ export class Store {
       `DELETE FROM meta WHERE substr(key, 1, 16) = 'session_refused:'
          AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = substr(meta.key, 17))`,
     );
-    n += this.run("DELETE FROM terminal WHERE at < ?", cutoffIso);
-    n += this.run("DELETE FROM notices WHERE shown_at IS NOT NULL AND created_at < ?", cutoffIso);
+    n += this.run("DELETE FROM terminal WHERE at < ?", historyCutoffIso);
+    n += this.run("DELETE FROM notices WHERE shown_at IS NOT NULL AND created_at < ?", historyCutoffIso);
     return n;
   }
 

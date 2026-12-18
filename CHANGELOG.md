@@ -1,5 +1,15 @@
 # Changelog
 
+## Plugin `tickr` 0.4.5 — 2026-12-18
+
+- Fix: recording no longer stops for good when data already sent fills the local database
+  (50 MB). Sent data is now deleted after 3 days instead of 90, at once when that size is
+  reached, so an instance paused this way resumes by itself. What is still to send is never
+  deleted.
+- What Tickr refused and the task and description chosen for a session are kept 30 days
+  instead of 90.
+- While recording is paused, every session start says so.
+
 ## Plugin `tickr` 0.4.4 — 2026-11-30
 
 - Fix: `409 entry_locked` on one entry no longer discards the updates of an entry whose

@@ -17,7 +17,7 @@ import {
   readContext,
 } from "../../hook-src/context.js";
 import { createAgentApi } from "../../hook-src/flusher/api.js";
-import { RETENTION_KEY, RETENTION_MS } from "../../hook-src/flusher/bounds.js";
+import { HISTORY_RETENTION_MS, RETENTION_KEY } from "../../hook-src/flusher/bounds.js";
 import { PIPELINE, STAGE_NAMES } from "../../hook-src/flusher/stages.js";
 import { contextNote, DESCRIBE_NOTE, DESCRIBE_NUDGES, NOT_LINKED_MESSAGE, NOT_LINKED_NOTE, recordEvent, UNTRACKED_MESSAGE, UNTRACKED_NOTE } from "../../hook-src/intake.js";
 import { main } from "../../hook-src/main.js";
@@ -706,7 +706,7 @@ describe("retention of context files", () => {
     utimesSync(path, t, t);
   };
 
-  it("pruneContexts removes the context and temporary files not written for 90 days, nothing else", async () => {
+  it("pruneContexts removes the context and temporary files not written for 30 days, nothing else", async () => {
     const data = tempDir();
     await setContext(data, "s-old", PROJECT, "--description", "Old work");
     await setContext(data, "s-new", PROJECT, "--description", "New work");
@@ -715,14 +715,14 @@ describe("retention of context files", () => {
     const foreign = join(dir, "notes.txt");
     writeFileSync(temp, "{");
     writeFileSync(foreign, "");
-    for (const path of [contextFile(data, "s-old"), temp, foreign]) old(path, 91);
-    old(contextFile(data, "s-new"), 89);
-    expect(pruneContexts(data, new Date(), RETENTION_MS)).toBe(2);
+    for (const path of [contextFile(data, "s-old"), temp, foreign]) old(path, 31);
+    old(contextFile(data, "s-new"), 29);
+    expect(pruneContexts(data, new Date(), HISTORY_RETENTION_MS)).toBe(2);
     expect(readContext(data, "s-old")).toBeNull();
     expect(readContext(data, "s-new")?.description).toBe("New work");
     expect(existsSync(temp)).toBe(false);
     expect(existsSync(foreign)).toBe(true);
-    expect(pruneContexts(join(data, "missing"), new Date(), RETENTION_MS)).toBe(0);
+    expect(pruneContexts(join(data, "missing"), new Date(), HISTORY_RETENTION_MS)).toBe(0);
   });
 
   it("the flusher's retention pass removes them", async () => {
